@@ -719,6 +719,31 @@ ARTICLES = [
             ),
         ], next_step=('download', 'downloads/data-ai-production-readiness-scorecard.pdf'),
     ),
+    _article(
+        33, 'the-cost-of-trusting-the-data', 'The Cost of Trusting the Data',
+        'Reliable data',
+        'On hard-coded NULLs, AI-driven efficiency, and the rising cost of trusting what engineering produces.',
+        [
+            _section(
+                None,
+                "The last time I sat and cried in the DMV parking lot, I was 16 and had just failed my driver's license test. Yesterday, it was because I saw hard-coded NULLs in a SQL query (and it wasn't even PII).",
+                Markup(
+                    'In a January 2025 survey of 100 U.S. C-suite and business leaders at organizations '
+                    'with $1 billion or more in annual revenue, 85% named data quality '
+                    'as one of their top three anticipated challenges for generative AI that year. '
+                    '<a href="https://kpmg.com/us/en/media/news/kpmg-ai-quarterly-pulse-survey.html">'
+                    'KPMG’s Q4 2024 AI Quarterly Pulse Survey</a>.'
+                ),
+                'Interesting, considering some large companies are gutting their data teams.',
+                "Over the course of my career, I've seen far too many haphazardly written SQL anti-patterns propping up critical business operations. Subsequently, I have spent a great deal of time applying conditioner, detangling those messy knots and working with the business to recapture the context... I digress.",
+                'But now... omg. What were once pockets of technical debt are becoming data quality fatbergs through the indiscriminate use of AI.',
+                'And herein lies the productivity paradox: we reduce engineering headcount in the name of AI-driven efficiency, then ask the remaining engineers to produce more with AI, inadvertently accelerating the proliferation of the very problems executives are concerned about.',
+                "In the pursuit of reducing the cost of engineering, we're inadvertently increasing the cost of trusting what engineering produces. The negative flywheel continues.",
+                'A seemingly innocuous hard-coded NULL raises a larger philosophical question, not unlike that of the proverbial tree falling in a forest with no one around to hear it.',
+                'If critical information is missing from a report and no one notices, is the report accurate — or has its inaccuracy simply gone undetected?',
+            ),
+        ], next_step=('article', 'a-dashboard-needs-a-decision'),
+    ),
 ]
 
 ARTICLES_BY_SLUG = {article['slug']: article for article in ARTICLES}
