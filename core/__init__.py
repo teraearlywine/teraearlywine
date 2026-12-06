@@ -183,6 +183,9 @@ def create_app(env=''):
         app.config['CONTACT_EMAIL'] or 'tera@idea-factory.io'
     )
     app.config['NEWSLETTER_FROM'] = os.environ.get('NEWSLETTER_FROM', '').strip()
+    app.config['NEWSLETTER_CONFIRMATION_FROM'] = (
+        os.environ.get('NEWSLETTER_CONFIRMATION_FROM', '').strip() or app.config['NEWSLETTER_FROM']
+    )
     app.config['NEWSLETTER_PROJECT'] = os.environ.get('GOOGLE_CLOUD_PROJECT', '').strip()
     app.config['CONTACT_ADMISSION_ENABLED'] = (
         os.environ.get('CONTACT_ADMISSION_ENABLED', '').strip() == '1'
@@ -192,6 +195,11 @@ def create_app(env=''):
         os.environ.get('GOOGLE_CLOUD_PROJECT', ''),
     ).strip()
     app.config['RESEND_API_KEY'] = load_secret('RESEND_API_KEY', app.logger)
+    app.config['NEWSLETTER_CONFIRMATION_RESEND_API_KEY'] = (
+        app.config['RESEND_API_KEY']
+        if app.config['NEWSLETTER_CONFIRMATION_FROM'] == app.config['NEWSLETTER_FROM']
+        else load_secret('NEWSLETTER_CONFIRMATION_RESEND_API_KEY', app.logger)
+    )
     app.config['NEWSLETTER_IDENTITY_KEY'] = load_secret('NEWSLETTER_IDENTITY_KEY', app.logger)
     contact_broker_url = os.environ.get('CONTACT_BROKER_URL', '').strip()
     app.config['CONTACT_DELIVERY_TIMEOUT_SECONDS'] = 15.0
