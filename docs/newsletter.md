@@ -6,6 +6,8 @@ The site keeps confirmed readership and guide choices in the `teraearlywine` Dat
 
 ## Newsletter measurement
 
+New confirmation emails use `tera@newsletter.idea-factory.io` and direct replies to `tera@idea-factory.io`. In Resend Metrics, filter to `newsletter.idea-factory.io` to see delivery, open, and click events for confirmations. Opens reflect tracking-image requests and clicks can include mail scanners. Use Datastore to verify activation.
+
 The website sends these GA4 events when the visitor grants analytics consent. The event parameters contain fixed labels. Email addresses, subscriber identifiers, confirmation tokens, and unsubscribe tokens stay out of analytics.
 
 | GA4 event | When it fires | Parameters |

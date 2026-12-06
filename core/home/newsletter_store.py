@@ -30,7 +30,7 @@ GLOBAL_LIMIT = 200
 TOKEN = re.compile(r'([a-f0-9]{64})\.[A-Za-z0-9_-]{43}')
 PRIVATE_FIELDS = ('email', 'pending_token', 'request_id', 'confirmed_token',
                   'confirmed_request_id', 'unsubscribe_token')
-PENDING_FIELDS = ('pending_token', 'pending_guide', 'pending_until', 'sent_at', 'request_id')
+PENDING_FIELDS = ('pending_token', 'pending_guide', 'pending_until', 'pending_email_format', 'sent_at', 'request_id')
 RETRY_CONFLICT = retry.Retry(
     predicate=retry.if_exception_type(exceptions.Conflict),
     initial=0.05, maximum=0.4, timeout=4,
@@ -148,7 +148,7 @@ class SubscriberStore:
                 if not has_pending_link:
                     record.update(pending_until=now + CONFIRMATION_TTL, pending_token=_token(subscriber_key.name))
                 record.update(rate_count=record.get('rate_count', 0) + 1,
-                              pending_guide=guide, request_id=secrets.token_hex(16))
+                              pending_guide=guide, pending_email_format='multipart', request_id=secrets.token_hex(16))
                 record.pop('sent_at', None)
                 if record['state'] == 'pending':
                     record['expires_at'] = record['pending_until']
@@ -159,8 +159,10 @@ class SubscriberStore:
 
     @staticmethod
     def _delivery(record):
+        # Older in-flight attempts must retry with their original plain-text payload.
         return dict(email=record['email'], guide=record['pending_guide'],
-                    token=record['pending_token'], request_id=record['request_id'])
+                    token=record['pending_token'], request_id=record['request_id'],
+                    email_format=record.get('pending_email_format', 'text'))
 
     def inspect(self, token):
         key = self._subscriber_key(token)

@@ -24,13 +24,21 @@ def flow(app_factory, monkeypatch):
         SITE_URL='https://site.example',
         GOOGLE_ANALYTICS_MEASUREMENT_ID='G-PORTFOLIO1',
         NEWSLETTER_FROM='Tera <sender@example.org>',
+        NEWSLETTER_CONFIRMATION_FROM='Tera <sender@newsletter.example.org>',
+        NEWSLETTER_CONFIRMATION_RESEND_API_KEY='new-sender-provider',
         NEWSLETTER_IDENTITY_KEY='signup-test-key',
         RESEND_API_KEY='test-provider',
         GOOGLE_CLOUD_PROJECT='newsletter-test',
     )
     mail = []
-    monkeypatch.setattr(newsletter, 'send_email', lambda key, payload, request_id: mail.append((payload, request_id)))
-    return SimpleNamespace(app=app, client=app.test_client(), db=db, mail=mail)
+    provider_keys = []
+
+    def record_email(key, payload, request_id):
+        provider_keys.append(key)
+        mail.append((payload, request_id))
+
+    monkeypatch.setattr(newsletter, 'send_email', record_email)
+    return SimpleNamespace(app=app, client=app.test_client(), db=db, mail=mail, provider_keys=provider_keys)
 
 
 def hidden(response):
@@ -107,6 +115,9 @@ def test_inbox_confirmation_download_and_once_only_receipts(flow, guide):
     assert len(flow.mail) == 1
     payload, request_id = flow.mail[0]
     assert payload['to'] == [EMAIL] and 'Confirm' in payload['subject']
+    assert payload['from'] == 'Tera <sender@newsletter.example.org>'
+    assert payload['reply_to'] == 'tera@idea-factory.io'
+    assert flow.provider_keys == ['new-sender-provider']
     assert request_id.startswith('newsletter-optin-')
     selected = set(newsletter.GUIDES) if guide == 'both' else {guide}
     assert all((title in payload['text']) == (key in selected)
@@ -120,6 +131,9 @@ def test_inbox_confirmation_download_and_once_only_receipts(flow, guide):
     assert len(flow.mail) == 1 and not receipt(flow.client.get(PENDING))
 
     path = confirm_path(flow)
+    assert [link['href'] for link in collect_elements(payload['html'], 'a')] == ['https://site.example' + path]
+    assert all((title in payload['html']) == (key in selected)
+               for key, (title, _) in newsletter.GUIDES.items())
     assert_private(flow.client.get(path))
     assert flow.db.subscribers()[0]['state'] == 'pending'
     assert_private(flow.client.post(path, data={'token': path.split('/')[-1]}), 400)
@@ -161,6 +175,21 @@ def test_signup_with_provider_failure_recovers_using_identical_email_and_request
     assert receipt(flow.client.get(PENDING))['data-newsletter-receipt'] == 'newsletter_signup'
     assert_redirect(submit(flow, 'both'), PENDING)
     assert len(flow.mail) == 2 and not receipt(flow.client.get(PENDING))
+
+
+def test_retry_keeps_predeployment_confirmation_payload(flow):
+    store = newsletter_store.SubscriberStore('newsletter-test', 'signup-test-key')
+    attempt = store.reserve(EMAIL, 'teams', '127.0.0.1')
+    record = flow.db.subscribers()[0]
+    record.pop('pending_email_format', None)
+
+    assert_redirect(submit(flow, 'teams'), PENDING)
+    payload, request_id = flow.mail[0]
+    assert set(payload) == {'from', 'to', 'reply_to', 'subject', 'text'}
+    assert payload['from'] == 'Tera <sender@example.org>'
+    assert flow.provider_keys == ['test-provider']
+    assert request_id == 'newsletter-optin-' + attempt['request_id']
+    assert attempt['token'] in payload['text']
 
 
 def test_rate_limited_signup_explains_no_email_was_sent(flow, monkeypatch):

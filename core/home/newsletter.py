@@ -1,6 +1,7 @@
 """Email signup, inbox confirmation, guide delivery, and unsubscribe."""
 import os
 from hmac import compare_digest
+from html import escape
 
 from flask import current_app, make_response, redirect, render_template, request, session, url_for
 from flask_wtf import FlaskForm
@@ -77,6 +78,7 @@ def _send_confirmation(reservation):
     base = current_app.config['SITE_URL'].rstrip('/')
     link = base + url_for('index.newsletter_confirm', token=reservation['token'])
     titles = ' and '.join(title for title, _ in _selection(reservation['guide']))
+    api_key = current_app.config['RESEND_API_KEY']
     payload = {
         'from': current_app.config['NEWSLETTER_FROM'], 'to': [reservation['email']],
         'reply_to': current_app.config['CONTACT_EMAIL'],
@@ -85,7 +87,19 @@ def _send_confirmation(reservation):
                  f'Open this link, then choose Confirm subscription to get your guide download:\n{link}\n\n'
                  'If you didn’t request this, you can ignore this email.\n\nTera Earlywine'),
     }
-    send_email(current_app.config['RESEND_API_KEY'], payload, 'newsletter-optin-' + reservation['request_id'])
+    if reservation['email_format'] == 'multipart':
+        api_key = current_app.config['NEWSLETTER_CONFIRMATION_RESEND_API_KEY']
+        payload['from'] = current_app.config['NEWSLETTER_CONFIRMATION_FROM']
+        payload['html'] = (
+            f'<p>You requested {escape(titles)} and my email newsletter, The Business of Technology.</p>'
+            f'<p><a href="{escape(link)}">Open the confirmation page</a>, then choose Confirm subscription '
+            'to get your guide download.</p>'
+            '<p>If you didn’t request this, you can ignore this email.</p>'
+            '<p>Tera Earlywine</p>'
+        )
+    if not api_key:
+        raise RuntimeError('Newsletter confirmation sender key is missing')
+    send_email(api_key, payload, 'newsletter-optin-' + reservation['request_id'])
 
 
 @index_bp.route('/newsletter/', methods=['GET', 'POST'])
