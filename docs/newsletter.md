@@ -2,7 +2,7 @@
 
 Readers sign up at [/newsletter/](https://www.teraearlywine.com/newsletter/) and choose *Choose Your Next AI Workflow*, *From Technical Work to Business Impact*, or both. Email confirmation activates the subscription. The existing RSS feed remains available for feed readers.
 
-The site keeps confirmed readership and guide choices in the `teraearlywine` Datastore database. The stable `NEWSLETTER_IDENTITY_KEY` identifies repeat signups across sessions. Migrate subscriber IDs before changing that key. Pending confirmations expire after 24 hours. Database TTL removes expired pending records and temporary abuse counters.
+The site keeps confirmed readership and guide choices in the `teraearlywine` Datastore database. The stable `NEWSLETTER_IDENTITY_KEY` identifies repeat signups across sessions. Migrate subscriber IDs before changing that key. Pending confirmations expire 24 hours after the first request. During that window, a resend keeps the same link and confirmation uses the reader’s latest guide selection. Database TTL removes expired pending records and temporary abuse counters.
 
 ## Newsletter measurement
 
