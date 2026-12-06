@@ -163,6 +163,26 @@ def test_signup_with_provider_failure_recovers_using_identical_email_and_request
     assert len(flow.mail) == 2 and not receipt(flow.client.get(PENDING))
 
 
+def test_rate_limited_signup_explains_no_email_was_sent(flow, monkeypatch):
+    monkeypatch.setattr(newsletter_store, 'IP_LIMIT', 1)
+    assert_redirect(submit(flow, 'both'), PENDING)
+    blocked = submit(flow, 'both', email='another-reader@example.org')
+    assert_private(blocked, 429)
+    assert int(blocked.headers['Retry-After']) > 0
+    assert 'No new confirmation email was sent' in blocked.text
+    assert 'Check your inbox' not in blocked.text
+    assert len(flow.mail) == len(flow.db.subscribers()) == 1
+
+
+def test_head_checks_confirmation_without_activating_subscription(flow):
+    assert_redirect(submit(flow, 'both'), PENDING)
+    path = confirm_path(flow)
+    response = flow.client.head(path)
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert flow.db.subscribers()[0]['state'] == 'pending'
+
+
 def test_expired_or_forged_links_expose_no_analytics(flow):
     assert_private(flow.client.get('/newsletter/confirm/not-a-token'), 410)
     assert_private(flow.client.get('/newsletter/unsubscribe/not-a-token'), 410)

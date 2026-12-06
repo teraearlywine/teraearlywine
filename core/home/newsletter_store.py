@@ -8,6 +8,7 @@ even before asynchronous deletion. Subscriber keys and IP bucket keys use HMAC.
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import hmac
+from math import ceil
 import re
 import secrets
 
@@ -27,7 +28,8 @@ ADDRESS_LIMIT = 6
 IP_LIMIT = 20
 GLOBAL_LIMIT = 200
 TOKEN = re.compile(r'([a-f0-9]{64})\.[A-Za-z0-9_-]{43}')
-PRIVATE_FIELDS = ('email', 'pending_token', 'request_id', 'confirmed_token', 'unsubscribe_token')
+PRIVATE_FIELDS = ('email', 'pending_token', 'request_id', 'confirmed_token',
+                  'confirmed_request_id', 'unsubscribe_token')
 PENDING_FIELDS = ('pending_token', 'pending_guide', 'pending_until', 'sent_at', 'request_id')
 RETRY_CONFLICT = retry.Retry(
     predicate=retry.if_exception_type(exceptions.Conflict),
@@ -68,6 +70,11 @@ def _confirmed(record, token):
     return _matches(record, 'confirmed_token', token) and record['state'] == 'active'
 
 
+class SignupRateLimited(Exception):
+    def __init__(self, remaining):
+        self.retry_after = max(1, ceil(remaining.total_seconds()))
+
+
 class SubscriberStore:
     def __init__(self, project, secret):
         if not secret:
@@ -106,7 +113,8 @@ class SubscriberStore:
                     record = datastore.Entity(subscriber_key, exclude_from_indexes=PRIVATE_FIELDS)
                     record.update(state='pending', email=address, audiences=[])
 
-                if record.get('pending_guide') == guide and now < record['pending_until']:
+                has_pending_link = now < record.get('pending_until', now)
+                if has_pending_link and record.get('pending_guide') == guide:
                     if not record.get('sent_at'):
                         # Concurrent calls and ambiguous provider outcomes must use the same
                         # token and provider idempotency key until acceptance is recorded.
@@ -119,8 +127,7 @@ class SubscriberStore:
 
                 if record.get('rate_until', now) <= now:
                     record.update(rate_until=now + RATE_PERIOD, rate_count=0)
-                if record.get('rate_count', 0) >= ADDRESS_LIMIT:
-                    return None
+                blocked_until = [record['rate_until']] if record.get('rate_count', 0) >= ADDRESS_LIMIT else []
                 buckets = []
                 for key, limit in limits:
                     bucket = rows.get(key)
@@ -128,15 +135,20 @@ class SubscriberStore:
                         bucket = datastore.Entity(key)
                         bucket.update(count=0, expires_at=now + RATE_PERIOD)
                     if bucket['count'] >= limit:
-                        return None
+                        blocked_until.append(bucket['expires_at'])
                     buckets.append(bucket)
+                if blocked_until:
+                    raise SignupRateLimited(max(blocked_until) - now)
                 for bucket in buckets:
                     bucket['count'] += 1
                     tx.put(bucket)
 
+                # A resend reuses the original link and deadline. Each new email attempt
+                # has its own provider idempotency key, including when the guide changes.
+                if not has_pending_link:
+                    record.update(pending_until=now + CONFIRMATION_TTL, pending_token=_token(subscriber_key.name))
                 record.update(rate_count=record.get('rate_count', 0) + 1,
-                              pending_guide=guide, pending_until=now + CONFIRMATION_TTL,
-                              pending_token=_token(subscriber_key.name), request_id=secrets.token_hex(16))
+                              pending_guide=guide, request_id=secrets.token_hex(16))
                 record.pop('sent_at', None)
                 if record['state'] == 'pending':
                     record['expires_at'] = record['pending_until']
@@ -165,16 +177,16 @@ class SubscriberStore:
         return bool(key and _matches(self.client.get(key), 'unsubscribe_token', token))
 
     @RETRY_CONFLICT
-    def mark_sent(self, token):
+    def mark_sent(self, token, request_id):
         key = self._subscriber_key(token)
         if not key:
             return False
         with self.client.transaction() as tx:
             record = self.client.get(key, transaction=tx)
             now = _now()
-            if _pending(record, token, now):
+            if _pending(record, token, now) and _matches(record, 'request_id', request_id):
                 field = 'sent_at'
-            elif _confirmed(record, token):
+            elif _confirmed(record, token) and _matches(record, 'confirmed_request_id', request_id):
                 # A recipient can open the email before its sender records acceptance.
                 field = 'confirmed_sent_at'
             else:
@@ -205,7 +217,9 @@ class SubscriberStore:
             became_active = record['state'] != 'active'
             if became_active:
                 record.update(confirmed_at=now, audiences=[], unsubscribe_token=_token(key.name))
+            record.exclude_from_indexes.add('confirmed_request_id')
             record.update(state='active', confirmed_token=token, confirmed_guide=guide,
+                          confirmed_request_id=record['request_id'],
                           audiences=sorted(set(record['audiences']).union(GUIDES[guide])))
             record.pop('confirmed_sent_at', None)
             if record.get('sent_at'):
@@ -232,7 +246,9 @@ class SubscriberStore:
             if record['state'] == 'unsubscribed':
                 return True, False
             record.update(state='unsubscribed', audiences=[], unsubscribed_at=_now())
-            _clear(record, PENDING_FIELDS + ('confirmed_token', 'confirmed_guide',
-                                            'confirmed_sent_at', 'confirmed_at', 'expires_at'))
+            _clear(record, PENDING_FIELDS + (
+                'confirmed_token', 'confirmed_guide', 'confirmed_request_id',
+                'confirmed_sent_at', 'confirmed_at', 'expires_at',
+            ))
             tx.put(record)
             return True, True

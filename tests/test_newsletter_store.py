@@ -89,15 +89,28 @@ def test_pending_delivery_retries_until_sent_and_is_deduplicated_afterward(store
     assert row['state'] == 'pending' and row['audiences'] == []
     assert row['expires_at'] == row['pending_until']
     assert store.inspect(first['token']) == 'teams'
-    assert store.mark_sent(first['token'])
+    assert store.mark_sent(first['token'], first['request_id'])
     assert reserve(store) is None
     clock(minutes=11)
     second = reserve(store)
     assert second['request_id'] != first['request_id']
-    assert second['token'] != first['token']
-    assert store.confirm(first['token']) is None
-    assert not store.mark_sent(first['token'])
+    assert second['token'] == first['token']
+    assert store.client.subscribers()[0]['pending_until'] == row['pending_until']
+    assert store.inspect(first['token']) == 'teams'
     assert second == reserve(store)
+    assert store.confirm(first['token']) == 'teams'
+    assert not store.mark_sent(first['token'], first['request_id'])
+    assert store.mark_sent(second['token'], second['request_id'])
+
+
+def test_pending_guide_change_keeps_inbox_link_valid(store):
+    first = reserve(store)
+    second = reserve(store, 'professionals')
+    assert second['request_id'] != first['request_id']
+    assert not store.mark_sent(first['token'], first['request_id'])
+    assert second == reserve(store, 'professionals')
+    assert store.inspect(first['token']) == 'professionals'
+    assert store.confirm(first['token']) == 'professionals'
 
 
 def test_concurrent_reservations_and_conflict_replay_debit_only_one_slot(store):
@@ -113,9 +126,9 @@ def test_concurrent_reservations_and_conflict_replay_debit_only_one_slot(store):
 def test_send_acceptance_arriving_after_confirmation_preserves_cooldown(store, clock):
     first = reserve(store)
     assert store.confirm(first['token']) == 'teams'
-    assert store.mark_sent(first['token'])
+    assert store.mark_sent(first['token'], first['request_id'])
     clock(minutes=9)
-    assert not store.mark_sent(first['token'])
+    assert not store.mark_sent(first['token'], first['request_id'])
     assert reserve(store) is None
     clock(minutes=2)
     assert reserve(store)
@@ -123,7 +136,7 @@ def test_send_acceptance_arriving_after_confirmation_preserves_cooldown(store, c
 
 def test_active_audiences_change_only_at_confirmation(store, clock):
     one = reserve(store)
-    assert store.mark_sent(one['token'])
+    assert store.mark_sent(one['token'], one['request_id'])
     assert store.confirm(one['token']) == 'teams'
     assert reserve(store) is None
     row, = store.client.subscribers()
@@ -175,7 +188,8 @@ def test_address_limits_apply_across_guide_changes_and_ips(store, monkeypatch, c
     monkeypatch.setattr(newsletter, 'ADDRESS_LIMIT', 2)
     assert reserve(store)
     assert reserve(store, 'both')
-    assert reserve(store, 'professionals', ip='192.0.2.3') is None
+    with pytest.raises(newsletter.SignupRateLimited):
+        reserve(store, 'professionals', ip='192.0.2.3')
     clock(hours=1)
     assert reserve(store, 'professionals')
 
@@ -184,9 +198,11 @@ def test_ip_and_global_limits_do_not_create_records_for_blocked_addresses(store,
     monkeypatch.setattr(newsletter, 'IP_LIMIT', 1)
     monkeypatch.setattr(newsletter, 'GLOBAL_LIMIT', 2)
     assert reserve(store)
-    assert reserve(store, email='two@example.org') is None
+    with pytest.raises(newsletter.SignupRateLimited):
+        reserve(store, email='two@example.org')
     assert reserve(store, email='two@example.org', ip='192.0.2.3')
-    assert reserve(store, email='three@example.org', ip='192.0.2.4') is None
+    with pytest.raises(newsletter.SignupRateLimited):
+        reserve(store, email='three@example.org', ip='192.0.2.4')
     assert len(store.client.subscribers()) == 2
     clock(hours=1)
     assert reserve(store, email='three@example.org', ip='192.0.2.4')
@@ -201,20 +217,21 @@ def test_invalid_and_forged_inputs_do_not_create_rows_or_mutate_consent(store):
     bad = first['token'].split('.')[0] + '.' + 'A' * 43
     for token in ['', 'x', bad, '0' * 64 + '.' + 'A' * 43]:
         assert not store.inspect(token) and not store.confirm(token)
-        assert not store.mark_sent(token) and not store.unsubscribe(token)
+        assert not store.mark_sent(token, first['request_id']) and not store.unsubscribe(token)
         assert not store.is_unsubscribe_token(token)
     assert reserve(store) == first
 
 
 def test_state_transition_flags_fire_once_even_with_conflicts_and_concurrent_clicks(store):
-    token = reserve(store)['token']
+    reservation = reserve(store)
+    token, request_id = reservation['token'], reservation['request_id']
     with ThreadPoolExecutor(max_workers=5) as pool:
         store.client.abort_once = True
-        assert sorted(pool.map(store.mark_sent, [token] * 5)) == [False] * 4 + [True]
+        assert sorted(pool.map(store.mark_sent, [token] * 5, [request_id] * 5)) == [False] * 4 + [True]
         store.client.abort_once = True
         flags = list(pool.map(store.confirm_with_status, [token] * 5))
         assert flags.count(('teams', True)) == 1 and flags.count(('teams', False)) == 4
-        assert store.mark_sent(token) is False
+        assert store.mark_sent(token, request_id) is False
         next_request = reserve(store, 'professionals')
         assert store.confirm_with_status(next_request['token']) == ('professionals', False)
         optout = store.client.subscribers()[0]['unsubscribe_token']

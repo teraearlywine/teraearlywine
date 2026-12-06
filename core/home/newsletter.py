@@ -11,7 +11,7 @@ from wtforms.validators import DataRequired, Email, Length, Optional
 
 from core.home.home import index_bp
 from core.home.newsletter_mail import send_email
-from core.home.newsletter_store import SubscriberStore
+from core.home.newsletter_store import SignupRateLimited, SubscriberStore
 
 GUIDES = {
     'teams': ('Choose Your Next AI Workflow', 'choose-your-next-ai-workflow.pdf'),
@@ -105,8 +105,14 @@ def newsletter():
             reservation = store.reserve(form.email.data, form.guide.data, ip)
             if reservation:
                 _send_confirmation(reservation)
-                if store.mark_sent(reservation['token']):
+                if store.mark_sent(reservation['token'], reservation['request_id']):
                     session['newsletter_signup_event'] = reservation['guide']
+        except SignupRateLimited as exc:
+            response = _status('Please wait before trying again',
+                               'No new confirmation email was sent. Wait a little before trying again.',
+                               429, signup_link=True)
+            response.retry_after = exc.retry_after
+            return response
         except SERVICE_ERRORS as exc:
             current_app.logger.warning('Newsletter signup failed (%s)', type(exc).__name__)
             return _unavailable()
@@ -135,7 +141,7 @@ def newsletter_confirm(token):
     form = TokenForm(token=token)
     try:
         store = _store()
-        if request.method == 'GET':
+        if request.method in ('GET', 'HEAD'):
             if not store.inspect(token):
                 return _invalid_link()
             return _status('Confirm your subscription', 'Confirm to join The Business of Technology and open the guide you requested.', form=form)
